@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tallyleaf - time and invoices</title>
+<style>
+:root{--bg:#f4f7f2;--card:#fff;--ink:#17261d;--mut:#66756b;--acc:#1f7a52;--soft:#e2f0e6;--warm:#f2a541;--line:#dfe7df;--bad:#b3392f}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1712;--card:#18231c;--ink:#eaf2ec;--mut:#9bab9f;--acc:#4cc38a;--soft:#213529;--line:#2a392f;--bad:#ff8a7d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif;padding-bottom:90px}
+main{max-width:560px;margin:auto;padding:16px}h1{font-size:24px;margin:6px 0 14px}h2{font-size:16px;margin:20px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.mut{color:var(--mut);font-size:13px}
+.clock{font-size:46px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}
+input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;margin:4px 0}
+label{font-size:13px;color:var(--mut);display:block;margin-top:6px}input[type=checkbox]{width:auto;margin-right:8px}
+button{border:0;border-radius:12px;padding:12px 16px;font:600 15px system-ui,sans-serif;background:var(--acc);color:#fff;cursor:pointer;min-height:44px}
+@media(prefers-color-scheme:dark){button{color:#0f1712}}
+button.alt{background:var(--soft);color:var(--ink)}button.warm{background:var(--warm);color:#231700}button.wide{width:100%;margin-top:8px}
+button.sm{padding:6px 10px;min-height:36px;font-size:13px}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;background:none;color:var(--mut);padding:8px 0;font-size:12px}nav button.on{background:var(--soft);color:var(--ink)}
+.bar{height:8px;background:var(--soft);border-radius:8px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--acc)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.big{font-size:22px;font-weight:700}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}.week button{padding:6px 0;font-size:12px}
+.warn{border-color:var(--warm);background:var(--soft)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 2px;border-bottom:1px solid var(--line);text-align:left}td:last-child,th:last-child{text-align:right}
+@media print{nav,.noprint{display:none!important}body{background:#fff;color:#000;padding:0}.card{border:0;background:#fff}}
+</style></head><body><main id="app"></main><nav id="nav"></nav>
+<script>
+const KEY='tallyleaf1',DAY=864e5;
+const blank={biz:'My Studio',cur:'$',clients:[],projects:[],entries:[],expenses:[],invoices:[],timer:null,seq:1,start:Date.now(),code:false};
+let S=blank,saveOK=true;try{const r=localStorage.getItem(KEY);if(r)S=Object.assign({},blank,JSON.parse(r))}catch(e){saveOK=false}
+let tab='time',day=iso(new Date()),view=null,edit=null;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));saveOK=true}catch(e){saveOK=false}}
+function iso(d){return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)}
+function D(s){return new Date(s+'T12:00')}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const money=n=>esc(S.cur)+n.toFixed(2);
+const hm=h=>{const m=Math.round(h*60);return Math.floor(m/60)+':'+String(m%60).padStart(2,'0')};
+const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+const P=id=>S.projects.find(p=>p.id===id),C=id=>S.clients.find(c=>c.id===id)||{name:'No client'};
+const val=e=>e.billable?e.hours*(P(e.pid)?.rate||0):0;
+const $=id=>document.getElementById(id),V=id=>$(id).value.trim();
+const popts=sel=>S.projects.filter(p=>!p.archived||p.id===sel).map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.name)} · ${esc(C(p.cid).name)}</option>`).join('');
+const clock=()=>{const s=Math.floor((Date.now()-S.timer.at)/1000);return [s/3600,s/60%60,s%60].map(n=>String(Math.floor(n)).padStart(2,'0')).join(':')};
+const empty=t=>`<div class="card mut">${t}</div>`;
+const need=()=>`<div class="card"><b>Start by adding a project</b><p class="mut">Projects hold your client, hourly rate and budget.</p><button class="wide" onclick="go('work')">Add a project</button><button class="alt wide" onclick="demo()">Load sample data</button></div>`;
+
+const V_={
+time(){if(!S.projects.length)return '<h1>Today</h1>'+need();
+ const es=S.entries.filter(e=>e.date===day),x=S.entries.find(e=>e.id===edit);
+ const mon=D(day);mon.setDate(mon.getDate()-(mon.getDay()+6)%7);
+ const days=[...Array(7)].map((_,i)=>{const d=new Date(mon);d.setDate(d.getDate()+i);return iso(d)});
+ let h=`<h1>${day===iso(new Date())?'Today':D(day).toDateString()}</h1>`;
+ if(S.timer){const long=Date.now()-S.timer.at>4*36e5;h+=`<div class="card ${long?'warn':''}">${long?'<b>Still working? This timer has run over 4 hours.</b>':''}<div class="clock" id="clk">${clock()}</div><div class="mut" style="text-align:center">${esc(P(S.timer.pid)?.name)} ${esc(S.timer.note)}</div><button class="warm wide" onclick="stop()">Stop and save</button><button class="alt wide" onclick="discard()">Discard</button></div>`}
+ else h+=`<div class="card"><select id="tp">${popts()}</select><input id="tn" placeholder="What are you working on?"><button class="wide" onclick="startT()">▶ Start timer</button></div>`;
+ h+=`<div class="week">${days.map(d=>`<button class="${d===day?'':'alt'}" onclick="day='${d}';render()">${'SMTWTFS'[D(d).getDay()]} ${D(d).getDate()}<br>${hm(sum(S.entries.filter(e=>e.date===d),e=>e.hours))}</button>`).join('')}</div>
+ <div class="row" style="margin-top:8px"><button class="alt sm" onclick="shift(-7)">‹ Week</button><span class="mut">Week total ${hm(sum(S.entries.filter(e=>days.includes(e.date)),e=>e.hours))}</span><button class="alt sm" onclick="shift(7)">Week ›</button></div><h2>Entries</h2>`;
+ h+=es.map(e=>`<div class="card row"><div><b>${esc(P(e.pid)?.name)}</b><div class="mut">${esc(e.note||'No note')}${e.billable?'':' · non-billable'}${e.inv?' · invoiced':''}</div></div><div style="text-align:right"><div class="big">${hm(e.hours)}</div>${e.inv?'':`<button class="alt sm" onclick="edit='${e.id}';render()">Edit</button> <button class="alt sm" aria-label="Delete" onclick="del('entries','${e.id}')">✕</button>`}</div></div>`).join('')||empty('Nothing logged on this day.');
+ h+=`<button class="alt wide" onclick="copyPrev()">Copy my last working day</button><h2>${x?'Edit entry':'Add time by hand'}</h2><div class="card"><select id="ep">${popts(x?.pid)}</select><input id="eh" inputmode="decimal" placeholder="Hours, e.g. 1.5 or 1:30" value="${x?hm(x.hours):''}"><input id="en" placeholder="Note" value="${esc(x?.note)}"><label><input type="checkbox" id="eb" ${!x||x.billable?'checked':''}>Billable</label><button class="wide" onclick="addE()">${x?'Save changes':'Add entry'}</button></div>`;
+ return h},
+work(){const x=S.projects.find(p=>p.id===edit);
+ let h='<h1>Projects</h1>'+S.projects.map(p=>{const es=S.entries.filter(e=>e.pid===p.id),hrs=sum(es,e=>e.hours),pc=p.budget?hrs/p.budget*100:0;return `<div class="card"><div class="row"><div><b>${esc(p.name)}</b>${p.archived?' (archived)':''}<div class="mut">${esc(C(p.cid).name)} · ${money(p.rate)}/h</div></div><div><button class="alt sm" onclick="edit='${p.id}';render()">Edit</button> <button class="alt sm" onclick="arch('${p.id}')">${p.archived?'Restore':'Archive'}</button></div></div><div class="mut">${hm(hrs)} logged${p.budget?` of ${p.budget} h (${Math.round(pc)}%)${pc>=80?' ⚠ near or over budget':''}`:''}</div>${p.budget?`<div class="bar"><i style="width:${Math.min(pc,100)}%;${pc>=80?'background:var(--warm)':''}"></i></div>`:''}</div>`}).join('');
+ return h+`<h2>${x?'Edit project':'New project'}</h2><div class="card"><input id="pc" placeholder="Client name" value="${x?esc(C(x.cid).name):''}" list="cl"><datalist id="cl">${S.clients.map(c=>`<option value="${esc(c.name)}">`).join('')}</datalist><input id="pn" placeholder="Project name" value="${esc(x?.name)}"><input id="pr" inputmode="decimal" placeholder="Hourly rate" value="${x?x.rate:''}"><input id="pb" inputmode="decimal" placeholder="Budget in hours (optional)" value="${x?.budget||''}"><button class="wide" onclick="addP()">Save project</button></div>`},
+cost(){if(!S.projects.length)return '<h1>Expenses</h1>'+need();
+ return `<h1>Expenses</h1><div class="card"><select id="xp">${popts()}</select><input id="xa" inputmode="decimal" placeholder="Amount"><input id="xn" placeholder="What was it?"><input id="xd" type="date" value="${iso(new Date())}"><label>Receipt photo (optional)</label><input id="xr" type="file" accept="image/*"><label><input type="checkbox" id="xb" checked>Bill to client</label><button class="wide" onclick="addX()">Add expense</button></div>`+S.expenses.slice().reverse().map(x=>`<div class="card row"><div><b>${esc(x.note)}</b><div class="mut">${esc(P(x.pid)?.name)} · ${x.date}${x.inv?' · invoiced':x.billable?'':' · non-billable'}</div>${x.img?`<img src="${x.img}" alt="Receipt" style="max-width:90px;border-radius:8px">`:''}</div><div style="text-align:right"><div class="big">${money(x.amount)}</div>${x.inv?'':`<button class="alt sm" aria-label="Delete" onclick="del('expenses','${x.id}')">✕</button>`}</div></div>`).join('')},
+bill(){const v=S.invoices.find(i=>i.id===view);
+ if(v)return `<div class="noprint row"><button class="alt sm" onclick="view=null;render()">‹ Back</button><button class="sm" onclick="print()">Print / save PDF</button><button class="alt sm" onclick="share('${v.id}')">Share text</button></div><div class="card"><h1>Invoice ${v.no}</h1><b>${esc(S.biz)}</b><div class="mut">To ${esc(v.client)} · ${v.date} · due ${v.due}</div><table><tr><th>Item</th><th>Amount</th></tr>${v.lines.map(l=>`<tr><td>${esc(l.t)}</td><td>${money(l.a)}</td></tr>`).join('')}<tr><th>Total</th><th>${money(v.total)}</th></tr></table></div><div class="noprint"><div class="row"><span>Status: <b>${v.status}</b></span><span><button class="alt sm" onclick="status('${v.id}','Sent')">Mark sent</button> <button class="sm" onclick="status('${v.id}','Paid')">Mark paid</button></span></div><button class="alt wide" onclick="voidI('${v.id}')">Delete invoice and release its items</button></div>`;
+ const ready=S.clients.map(c=>({c,t:sum(items(c.id),l=>l.a)})).filter(r=>r.t>0);
+ return '<h1>Invoices</h1><h2>Ready to bill</h2>'+(ready.map(r=>`<div class="card row"><div><b>${esc(r.c.name)}</b><div class="mut">${money(r.t)} unbilled</div></div><button onclick="make('${r.c.id}')">Create</button></div>`).join('')||empty('No unbilled time or expenses.'))+'<h2>History</h2>'+(S.invoices.slice().reverse().map(i=>`<div class="card row" onclick="view='${i.id}';render()"><div><b>${i.no} · ${esc(i.client)}</b><div class="mut">${i.status}${i.status!=='Paid'&&i.due<iso(new Date())?' · OVERDUE':''}</div></div><button class="alt sm">${money(i.total)} ›</button></div>`).join('')||empty('No invoices yet.'))},
+more(){const m=iso(new Date()).slice(0,7),es=S.entries.filter(e=>e.date.startsWith(m)),all=sum(es,e=>e.hours),bh=sum(es.filter(e=>e.billable),e=>e.hours),left=Math.max(0,30-Math.floor((Date.now()-S.start)/DAY));
+ return `<h1>Reports</h1><div class="card ${!S.code&&!left?'warn':''}">${S.code?'<b>Subscription noted. Thank you!</b>':`<b>${left?left+' days left in your free trial':'Your free trial has ended'}</b><div class="mut">Then $20/month. Message the person who sent you this app to subscribe. Your data stays exportable.</div>`}</div><div class="grid"><div class="card"><div class="mut">Hours this month</div><div class="big">${hm(all)}</div></div><div class="card"><div class="mut">Billable share</div><div class="big">${all?Math.round(bh/all*100):0}%</div></div><div class="card"><div class="mut">Billable value</div><div class="big">${money(sum(es,val))}</div></div><div class="card"><div class="mut">Unpaid invoices</div><div class="big">${money(sum(S.invoices.filter(i=>i.status!=='Paid'),i=>i.total))}</div></div></div><h2>By project, this month</h2>${S.projects.map(p=>{const h=sum(es.filter(e=>e.pid===p.id),e=>e.hours);return h?`<div class="card"><div class="row"><b>${esc(p.name)}</b><span>${hm(h)}</span></div><div class="bar"><i style="width:${h/all*100}%"></i></div></div>`:''}).join('')||empty('No time this month.')}<button class="wide" onclick="csv()">Export time as CSV</button><h2>Settings and backup</h2><div class="card"><label>Business name</label><input id="sb" value="${esc(S.biz)}"><label>Currency symbol</label><input id="sc" value="${esc(S.cur)}"><button class="wide" onclick="S.biz=V('sb');S.cur=V('sc');done()">Save settings</button><button class="alt wide" onclick="dl('tallyleaf-backup.json',JSON.stringify(S))">Download backup</button><label>Restore a backup</label><input type="file" accept=".json" onchange="restore(this.files[0])"><p class="mut">Data is stored only in this browser. Back it up regularly.</p></div>`}};
+
+function render(){$('app').innerHTML=(saveOK?'':'<div class="card warn"><b>This viewer is not saving data.</b> Open the file in your phone\'s browser and keep backups.</div>')+V_[tab]();
+ $('nav').innerHTML=[['time','⏱<br>Time'],['work','📁<br>Projects'],['cost','🧾<br>Expenses'],['bill','💸<br>Invoices'],['more','📊<br>Reports']].map(t=>`<button class="${t[0]===tab?'on':''}" onclick="go('${t[0]}')">${t[1]}</button>`).join('')}
+function go(t){tab=t;view=edit=null;render();scrollTo(0,0)}
+function done(){save();edit=null;render()}
+function shift(n){const d=D(day);d.setDate(d.getDate()+n);day=iso(d);render()}
+function startT(){S.timer={pid:V('tp'),note:V('tn'),at:Date.now()};done()}
+function stop(){const t=S.timer,h=(Date.now()-t.at)/36e5;S.entries.push({id:uid(),pid:t.pid,note:t.note,date:iso(new Date(t.at)),hours:Math.max(h,1/60),billable:true});S.timer=null;done()}
+function discard(){if(confirm('Discard this timer?')){S.timer=null;done()}}
+function hours(s){if(/^\d+:[0-5]\d$/.test(s)){const[a,b]=s.split(':');return +a+b/60}return Number(s.replace(',','.'))}
+function addE(){const h=hours(V('eh'));if(!(h>0&&h<=24))return alert('Enter hours between 0 and 24.');const o={pid:V('ep'),note:V('en'),hours:h,billable:$('eb').checked},x=S.entries.find(e=>e.id===edit);x?Object.assign(x,o):S.entries.push({id:uid(),date:day,...o});done()}
+function copyPrev(){const d=S.entries.map(e=>e.date).filter(d=>d<day).sort().pop();if(!d)return alert('No earlier day to copy.');S.entries.filter(e=>e.date===d).forEach(e=>S.entries.push({id:uid(),pid:e.pid,note:e.note,hours:e.hours,billable:e.billable,date:day}));done()}
+function del(k,id){if(confirm('Delete this item?')){S[k]=S[k].filter(e=>e.id!==id);done()}}
+function addP(){const cn=V('pc'),n=V('pn'),r=Number(V('pr')||0),b=Number(V('pb')||0);if(!cn||!n||!(r>=0)||!(b>=0))return alert('Add a client, a project name and valid numbers.');let c=S.clients.find(c=>c.name.toLowerCase()===cn.toLowerCase());if(!c)S.clients.push(c={id:uid(),name:cn});const o={cid:c.id,name:n,rate:r,budget:b},x=S.projects.find(p=>p.id===edit);x?Object.assign(x,o):S.projects.push({id:uid(),...o});done()}
+function arch(id){const p=P(id);p.archived=!p.archived;done()}
+function addX(){const a=Number(V('xa'));if(!(a>0)||!V('xn'))return alert('Add an amount and a description.');const o={id:uid(),pid:V('xp'),amount:a,note:V('xn'),date:V('xd')||iso(new Date()),billable:$('xb').checked},f=$('xr').files[0];const fin=()=>{S.expenses.push(o);done()};if(!f)return fin();const im=new Image();im.onload=()=>{const k=Math.min(1,700/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);o.img=c.toDataURL('image/jpeg',.7);fin()};im.onerror=fin;im.src=URL.createObjectURL(f)}
+function items(cid){const mine=x=>P(x.pid)?.cid===cid&&x.billable&&!x.inv;return [...S.entries.filter(mine).map(e=>({id:e.id,t:`${e.date} ${P(e.pid).name}: ${e.note||'work'} (${e.hours.toFixed(2)} h)`,a:Math.round(val(e)*100)/100})),...S.expenses.filter(mine).map(x=>({id:x.id,t:`${x.date} Expense: ${x.note}`,a:x.amount}))]}
+function make(cid){const l=items(cid),id=uid(),due=new Date(Date.now()+14*DAY);S.invoices.push({id,no:'#'+String(S.seq++).padStart(4,'0'),client:C(cid).name,date:iso(new Date()),due:iso(due),lines:l,total:sum(l,x=>x.a),status:'Draft'});const ids=new Set(l.map(x=>x.id));[...S.entries,...S.expenses].forEach(x=>{if(ids.has(x.id))x.inv=id});view=id;done()}
+function status(id,s){S.invoices.find(i=>i.id===id).status=s;done()}
+function voidI(id){if(!confirm('Delete this invoice?'))return;S.invoices=S.invoices.filter(i=>i.id!==id);[...S.entries,...S.expenses].forEach(x=>{if(x.inv===id)delete x.inv});view=null;done()}
+function share(id){const i=S.invoices.find(i=>i.id===id),t=`Invoice ${i.no} from ${S.biz} to ${i.client}\n${i.lines.map(l=>l.t+' - '+S.cur+l.a.toFixed(2)).join('\n')}\nTotal ${S.cur}${i.total.toFixed(2)}, due ${i.due}`;if(navigator.share)navigator.share({text:t}).catch(()=>{});else navigator.clipboard?.writeText(t).then(()=>alert('Copied.'))}
+function dl(n,t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t]));a.download=n;a.click()}
+function csv(){const q=s=>{s=String(s??'');if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};dl('tallyleaf-time.csv',[['Date','Client','Project','Note','Hours','Billable','Value'],...S.entries.map(e=>[e.date,C(P(e.pid)?.cid).name,P(e.pid)?.name,e.note,e.hours.toFixed(2),e.billable?'yes':'no',val(e).toFixed(2)])].map(r=>r.map(q).join(',')).join('\n'))}
+function restore(f){f.text().then(t=>{const o=JSON.parse(t);if(!Array.isArray(o.projects)||!Array.isArray(o.entries))throw 0;const ok=x=>/^[a-z0-9]*$/.test(x.id);if(![o.clients,o.projects,o.entries,o.expenses,o.invoices].every(a=>Array.isArray(a)&&a.every(ok)))throw 0;o.expenses.forEach(x=>{if(x.img&&!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x.img))delete x.img});if(confirm('Replace current data with this backup?')){S=Object.assign({},blank,o);done()}}).catch(()=>alert('That file is not a Tallyleaf backup.'))}
+function demo(){S.clients=[{id:'c1',name:'Sample Bakery'}];S.projects=[{id:'p1',cid:'c1',name:'Brand refresh',rate:50,budget:20}];S.entries=[{id:'e1',pid:'p1',note:'Logo sketches',hours:2.5,billable:true,date:iso(new Date())}];done()}
+setInterval(()=>{if(S.timer&&$('clk'))$('clk').textContent=clock()},1000);render();
+</script></body></html>
